@@ -48,7 +48,7 @@ macroquad-platformer = { path = "./physics-platformer" }
 [patch.crates-io]
 macroquad = { path = './' }
 # The fork of miniquad this fork is built against.
-miniquad = { git = "https://github.com/cluebbehusen/miniquad", rev = "ab73626dab66e8e524cd98ece5f8a7c8ad2964e2" }
+miniquad = { git = "https://github.com/cluebbehusen/miniquad", rev = "87c7a30e7ce45090123681e84a00d2dfb76533ee" }
 
 #quad-snd = {path = '../quad-snd'}
 #miniquad = { path = '../miniquad' }
