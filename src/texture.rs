@@ -622,6 +622,19 @@ pub fn get_screen_data() -> Image {
 
     let context = get_context();
 
+    // Without OpenGL's screen copy, read the screen straight back in
+    // OpenGL's row order: the render texture below takes no CPU upload.
+    if get_quad_context().info().backend != miniquad::Backend::OpenGl {
+        let (width, height) = (context.screen_width as u32, context.screen_height as u32);
+        if let Some(bytes) = get_quad_context().screen_read_pixels(0, 0, width, height) {
+            return Image {
+                bytes,
+                width: width as u16,
+                height: height as u16,
+            };
+        }
+    }
+
     let texture_id = get_quad_context().new_render_texture(miniquad::TextureParams {
         width: context.screen_width as _,
         height: context.screen_height as _,
