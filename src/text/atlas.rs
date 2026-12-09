@@ -21,6 +21,9 @@ pub struct Atlas {
     max_line_height: u16,
 
     pub dirty: bool,
+    /// Rows `start..end` written since the last upload. `dirty` without
+    /// them uploads the whole image.
+    dirty_rows: Option<(u16, u16)>,
 
     filter: miniquad::FilterMode,
 
@@ -55,6 +58,7 @@ impl Atlas {
             cursor_x: 0,
             cursor_y: 0,
             dirty: false,
+            dirty_rows: None,
             max_line_height: 0,
             sprites: HashMap::new(),
             filter,
@@ -90,6 +94,7 @@ impl Atlas {
         let ctx = get_quad_context();
         if self.dirty {
             self.dirty = false;
+            let rows = self.dirty_rows.take();
             let (texture_width, texture_height) = ctx.texture_size(self.texture);
             if texture_width != self.image.width as _ || texture_height != self.image.height as _ {
                 ctx.delete_texture(self.texture);
@@ -100,9 +105,24 @@ impl Atlas {
                     &self.image.bytes[..],
                 );
                 ctx.texture_set_filter(self.texture, self.filter, miniquad::MipmapFilterMode::None);
+            } else if let Some((start, end)) = rows {
+                if end == start {
+                    return self.texture;
+                }
+                // Only the rows new glyphs touched: a whole large atlas
+                // takes milliseconds to copy.
+                let row_bytes = self.image.width as usize * 4;
+                ctx.texture_update_part(
+                    self.texture,
+                    0,
+                    start as _,
+                    self.image.width as _,
+                    (end - start) as _,
+                    &self.image.bytes[start as usize * row_bytes..end as usize * row_bytes],
+                );
+            } else {
+                ctx.texture_update(self.texture, &self.image.bytes);
             }
-
-            ctx.texture_update(self.texture, &self.image.bytes);
         }
 
         self.texture
@@ -170,6 +190,11 @@ impl Atlas {
             self.cache_sprite(key, sprite);
         } else {
             self.dirty = true;
+            let end = y + height as u16;
+            self.dirty_rows = Some(match self.dirty_rows {
+                Some((start, last)) => (start.min(y), last.max(end)),
+                None => (y, end),
+            });
 
             for j in 0..height {
                 for i in 0..width {

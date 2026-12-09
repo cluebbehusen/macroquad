@@ -622,6 +622,19 @@ pub fn get_screen_data() -> Image {
 
     let context = get_context();
 
+    // Without OpenGL's screen copy, read the screen straight back in
+    // OpenGL's row order: the render texture below takes no CPU upload.
+    if get_quad_context().info().backend != miniquad::Backend::OpenGl {
+        let (width, height) = (context.screen_width as u32, context.screen_height as u32);
+        if let Some(bytes) = get_quad_context().screen_read_pixels(0, 0, width, height) {
+            return Image {
+                bytes,
+                width: width as u16,
+                height: height as u16,
+            };
+        }
+    }
+
     let texture_id = get_quad_context().new_render_texture(miniquad::TextureParams {
         width: context.screen_width as _,
         height: context.screen_height as _,
@@ -860,7 +873,14 @@ impl Texture2D {
         let params = ctx.texture_params(texture);
         let raw_id = match unsafe { ctx.texture_raw_id(texture) } {
             miniquad::RawId::OpenGl(id) => id,
-            _ => unimplemented!(),
+            // Without OpenGL's screen copy, read the same corner of the
+            // screen back in OpenGL's row order and upload it.
+            _ => {
+                if let Some(bytes) = ctx.screen_read_pixels(0, 0, params.width, params.height) {
+                    ctx.texture_update(texture, &bytes);
+                }
+                return;
+            }
         };
         let internal_format = match params.format {
             TextureFormat::RGB8 => miniquad::gl::GL_RGB,

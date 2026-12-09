@@ -47,9 +47,10 @@ macroquad-platformer = { path = "./physics-platformer" }
 # this allows to use macroquad-particles in examples without two versions of macroquad
 [patch.crates-io]
 macroquad = { path = './' }
+# The fork of miniquad this fork is built against.
+miniquad = { git = "https://github.com/cluebbehusen/miniquad", rev = "db76c15a1ac01203108a49c0cd0e959f0a3acfc3" }
 
 #quad-snd = {path = '../quad-snd'}
 #miniquad = { path = '../miniquad' }
 #miniquad = { git = "https://github.com/not-fl3/miniquad", branch = "msaa_render_texture" }
 #quad-gl = {path = './quad-gl'}
-

@@ -93,7 +93,12 @@ impl Camera for Camera2D {
         //   3. Move by -target
         let mat_origin = Mat4::from_translation(vec3(-self.target.x, -self.target.y, 0.0));
         let mat_rotation = Mat4::from_axis_angle(vec3(0.0, 0.0, 1.0), self.rotation.to_radians());
-        let invert_y = if self.render_target.is_some() {
+        // OpenGL stores a render target's first row at clip-space y = -1 and
+        // Metal at y = 1, while both sample that row at v = 0. Flipping only
+        // for OpenGL keeps a target's rows in the same order on both.
+        let invert_y = if self.render_target.is_some()
+            && crate::get_quad_context().info().backend == miniquad::Backend::OpenGl
+        {
             1.0
         } else {
             -1.0
