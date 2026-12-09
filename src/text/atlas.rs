@@ -106,6 +106,9 @@ impl Atlas {
                 );
                 ctx.texture_set_filter(self.texture, self.filter, miniquad::MipmapFilterMode::None);
             } else if let Some((start, end)) = rows {
+                if end == start {
+                    return self.texture;
+                }
                 // Only the rows new glyphs touched: a whole large atlas
                 // takes milliseconds to copy.
                 let row_bytes = self.image.width as usize * 4;
