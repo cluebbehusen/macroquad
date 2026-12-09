@@ -788,7 +788,12 @@ impl QuadGl {
             ctx.end_render_pass();
 
             if dc.capture {
-                telemetry::track_drawcall(&pipeline.pipeline, bindings, dc.indices_count);
+                telemetry::track_drawcall(
+                    &pipeline.pipeline,
+                    bindings,
+                    &pipeline.uniforms_data,
+                    dc.indices_count,
+                );
             }
 
             dc.vertices_count = 0;

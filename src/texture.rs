@@ -860,7 +860,14 @@ impl Texture2D {
         let params = ctx.texture_params(texture);
         let raw_id = match unsafe { ctx.texture_raw_id(texture) } {
             miniquad::RawId::OpenGl(id) => id,
-            _ => unimplemented!(),
+            // Without OpenGL's screen copy, read the same corner of the
+            // screen back in OpenGL's row order and upload it.
+            _ => {
+                if let Some(bytes) = ctx.screen_read_pixels(0, 0, params.width, params.height) {
+                    ctx.texture_update(texture, &bytes);
+                }
+                return;
+            }
         };
         let internal_format = match params.format {
             TextureFormat::RGB8 => miniquad::gl::GL_RGB,
