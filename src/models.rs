@@ -44,6 +44,79 @@ pub struct Mesh {
     pub texture: Option<Texture2D>,
 }
 
+/// Geometry uploaded to the GPU once and drawn as often as needed, for shapes
+/// that never change: unlike a `Mesh`, drawing it copies nothing into
+/// macroquad's batches. Indices are `u16`, as every backend draws them, so
+/// one mesh holds at most 65,536 vertices.
+pub struct StaticMesh {
+    buffers: crate::quad_gl::StaticBuffers,
+}
+
+impl StaticMesh {
+    pub fn new(vertices: &[Vertex], indices: &[u16]) -> StaticMesh {
+        use miniquad::{BufferSource, BufferType, BufferUsage};
+        let ctx = crate::get_quad_context();
+        let vertex_buffer = ctx.new_buffer(
+            BufferType::VertexBuffer,
+            BufferUsage::Immutable,
+            BufferSource::slice(vertices),
+        );
+        let index_buffer = ctx.new_buffer(
+            BufferType::IndexBuffer,
+            BufferUsage::Immutable,
+            BufferSource::slice(indices),
+        );
+        StaticMesh {
+            buffers: crate::quad_gl::StaticBuffers {
+                vertices: vertex_buffer,
+                indices: index_buffer,
+                count: indices.len(),
+            },
+        }
+    }
+}
+
+impl Drop for StaticMesh {
+    fn drop(&mut self) {
+        // A draw of this mesh may still be queued, so its buffers go once the
+        // queue has drawn.
+        if let Some(context) = crate::try_get_context() {
+            context.gl.release_static(self.buffers);
+        }
+    }
+}
+
+/// Draws `mesh` with the current material and camera, transformed by `model`
+/// after the current model transform, in order with everything else drawn.
+pub fn draw_static_mesh(mesh: &StaticMesh, texture: Option<&Texture2D>, model: glam::Mat4) {
+    let context = get_context();
+    context.gl.texture(texture);
+    context.gl.draw_mode(DrawMode::Triangles);
+    context.gl.static_geometry(mesh.buffers, model);
+}
+
+/// Geometry kept by [`begin_recording`]: what one texture drew, in order, in
+/// the coordinates it was drawn in.
+pub struct RecordedGeometry {
+    /// The texture it sampled; `None` for untextured fills.
+    pub texture: Option<miniquad::TextureId>,
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+/// Keeps everything drawn from now on, instead of drawing it, until
+/// [`end_recording`]: a way to capture what drawing code makes, once, and
+/// draw it later from a [`StaticMesh`].
+pub fn begin_recording() {
+    get_context().gl.begin_recording();
+}
+
+/// Stops keeping what is drawn and returns it, in draw order, one entry per
+/// run of draws with the same texture.
+pub fn end_recording() -> Vec<RecordedGeometry> {
+    get_context().gl.end_recording()
+}
+
 pub fn draw_mesh(mesh: &Mesh) {
     let context = get_context();
 
