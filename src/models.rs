@@ -96,7 +96,8 @@ pub fn draw_static_mesh(mesh: &StaticMesh, texture: Option<&Texture2D>, model: g
 }
 
 /// Geometry kept by [`begin_recording`]: what one texture drew, in order, in
-/// the coordinates it was drawn in.
+/// the coordinates it was drawn in, with the model transform at the time
+/// applied.
 pub struct RecordedGeometry {
     /// The texture it sampled; `None` for untextured fills.
     pub texture: Option<miniquad::TextureId>,

@@ -790,20 +790,16 @@ impl QuadGl {
             } else {
                 ctx.apply_scissor_rect(0, 0, width as i32, height as i32);
             }
-            let indices_count = match dc.static_mesh {
-                Some(mesh) => {
-                    ctx.apply_bindings(&Bindings {
-                        vertex_buffers: vec![mesh.vertices],
-                        index_buffer: mesh.indices,
-                        images: bindings.images.clone(),
-                    });
-                    mesh.count
-                }
-                None => {
-                    ctx.apply_bindings(bindings);
-                    dc.indices_count
-                }
+            let static_bindings = dc.static_mesh.map(|mesh| Bindings {
+                vertex_buffers: vec![mesh.vertices],
+                index_buffer: mesh.indices,
+                images: bindings.images.clone(),
+            });
+            let (bindings, indices_count) = match (&static_bindings, dc.static_mesh) {
+                (Some(own), Some(mesh)) => (own, mesh.count),
+                _ => (&*bindings, dc.indices_count),
             };
+            ctx.apply_bindings(bindings);
 
             if let Some(ref uniforms) = dc.uniforms {
                 for i in 0..uniforms.len() {
@@ -997,9 +993,13 @@ impl QuadGl {
                     indices: Vec::new(),
                 });
             }
+            let model = self.state.model();
             let into = recording.last_mut().unwrap();
             let base = into.vertices.len() as u32;
-            into.vertices.extend_from_slice(vertices);
+            into.vertices.extend(vertices.iter().map(|vertex| Vertex {
+                position: model.transform_point3(vertex.position),
+                ..*vertex
+            }));
             into.indices
                 .extend(indices.iter().map(|&index| base + u32::from(index)));
             return;
