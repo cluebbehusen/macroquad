@@ -36,6 +36,16 @@ struct DrawCall {
     uniforms: Option<Vec<u8>>,
     render_pass: Option<RenderPass>,
     capture: bool,
+    /// Buffers uploaded once by a `StaticMesh`, drawn in place of the batch.
+    static_mesh: Option<StaticBuffers>,
+}
+
+/// A `StaticMesh`'s GPU buffers and how many indices it draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StaticBuffers {
+    pub(crate) vertices: BufferId,
+    pub(crate) indices: BufferId,
+    pub(crate) count: usize,
 }
 
 impl DrawCall {
@@ -61,6 +71,7 @@ impl DrawCall {
             uniforms,
             render_pass,
             capture: false,
+            static_mesh: None,
         }
     }
 }
@@ -567,6 +578,11 @@ pub struct QuadGl {
 
     batch_vertex_buffer: Vec<Vertex>,
     batch_index_buffer: Vec<u16>,
+    /// Buffers of dropped `StaticMesh`es, deleted once the queue that may
+    /// still draw them has drawn.
+    released: Vec<BufferId>,
+    /// Geometry kept instead of drawn, while recording.
+    recording: Option<Vec<crate::models::RecordedGeometry>>,
 }
 
 impl QuadGl {
@@ -602,6 +618,8 @@ impl QuadGl {
             batch_index_buffer: Vec::with_capacity(max_indices),
             max_vertices,
             max_indices,
+            released: Vec::new(),
+            recording: None,
         }
     }
 
@@ -728,20 +746,22 @@ impl QuadGl {
                 ctx.begin_default_pass(PassAction::Nothing);
             }
 
-            ctx.buffer_update(
-                bindings.vertex_buffers[0],
-                BufferSource::slice(
-                    &self.batch_vertex_buffer
-                        [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
-                ),
-            );
-            ctx.buffer_update(
-                bindings.index_buffer,
-                BufferSource::slice(
-                    &self.batch_index_buffer
-                        [dc.indices_start..(dc.indices_start + dc.indices_count)],
-                ),
-            );
+            if dc.static_mesh.is_none() {
+                ctx.buffer_update(
+                    bindings.vertex_buffers[0],
+                    BufferSource::slice(
+                        &self.batch_vertex_buffer
+                            [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
+                    ),
+                );
+                ctx.buffer_update(
+                    bindings.index_buffer,
+                    BufferSource::slice(
+                        &self.batch_index_buffer
+                            [dc.indices_start..(dc.indices_start + dc.indices_count)],
+                    ),
+                );
+            }
 
             bindings.images[0] = dc.texture.unwrap_or(white_texture);
             bindings.images[1] = self
@@ -770,6 +790,15 @@ impl QuadGl {
             } else {
                 ctx.apply_scissor_rect(0, 0, width as i32, height as i32);
             }
+            let static_bindings = dc.static_mesh.map(|mesh| Bindings {
+                vertex_buffers: vec![mesh.vertices],
+                index_buffer: mesh.indices,
+                images: bindings.images.clone(),
+            });
+            let (bindings, indices_count) = match (&static_bindings, dc.static_mesh) {
+                (Some(own), Some(mesh)) => (own, mesh.count),
+                _ => (&*bindings, dc.indices_count),
+            };
             ctx.apply_bindings(bindings);
 
             if let Some(ref uniforms) = dc.uniforms {
@@ -784,7 +813,7 @@ impl QuadGl {
                 pipeline.uniforms_data.as_ptr(),
                 pipeline.uniforms_data.len(),
             );
-            ctx.draw(0, dc.indices_count as i32, 1);
+            ctx.draw(0, indices_count as i32, 1);
             ctx.end_render_pass();
 
             if dc.capture {
@@ -792,7 +821,7 @@ impl QuadGl {
                     &pipeline.pipeline,
                     bindings,
                     &pipeline.uniforms_data,
-                    dc.indices_count,
+                    indices_count,
                 );
             }
 
@@ -805,6 +834,79 @@ impl QuadGl {
         self.draw_calls_count = 0;
         self.batch_index_buffer.clear();
         self.batch_vertex_buffer.clear();
+        for buffer in self.released.drain(..) {
+            ctx.delete_buffer(buffer);
+        }
+    }
+
+    /// Keeps the geometry drawn from now on instead of drawing it.
+    pub(crate) fn begin_recording(&mut self) {
+        self.recording = Some(Vec::new());
+    }
+
+    /// Stops keeping geometry and returns what was kept.
+    pub(crate) fn end_recording(&mut self) -> Vec<crate::models::RecordedGeometry> {
+        self.recording.take().unwrap_or_default()
+    }
+
+    /// Deletes a dropped `StaticMesh`'s buffers after the queued draw calls,
+    /// which may still name them, have drawn.
+    pub(crate) fn release_static(&mut self, mesh: StaticBuffers) {
+        self.released.extend([mesh.vertices, mesh.indices]);
+    }
+
+    /// Queues a draw of a `StaticMesh` with the current state. It takes a
+    /// draw call of its own, and the geometry after it starts another.
+    pub(crate) fn static_geometry(&mut self, mesh: StaticBuffers, model: glam::Mat4) {
+        let pip = self.state.pipeline.unwrap_or(
+            self.pipelines
+                .get(self.state.draw_mode, self.state.depth_test_enable),
+        );
+        self.begin_draw_call(pip);
+        let dc = &mut self.draw_calls[self.draw_calls_count - 1];
+        dc.static_mesh = Some(mesh);
+        dc.model = dc.model * model;
+        self.state.break_batching = true;
+    }
+
+    /// Starts a draw call with the current state, holding no vertices yet.
+    fn begin_draw_call(&mut self, pip: GlPipeline) {
+        let uniforms = self.state.pipeline.map_or(None, |pipeline| {
+            Some(
+                self.pipelines
+                    .get_quad_pipeline_mut(pipeline)
+                    .uniforms_data
+                    .clone(),
+            )
+        });
+
+        if self.draw_calls_count >= self.draw_calls.len() {
+            self.draw_calls.push(DrawCall::new(
+                self.state.texture,
+                self.state.model(),
+                self.state.draw_mode,
+                pip,
+                uniforms.clone(),
+                self.state.render_pass,
+            ));
+        }
+        let dc = &mut self.draw_calls[self.draw_calls_count];
+        dc.texture = self.state.texture;
+        dc.uniforms = uniforms;
+        dc.vertices_count = 0;
+        dc.indices_count = 0;
+        dc.clip = self.state.clip;
+        dc.viewport = self.state.viewport;
+        dc.model = self.state.model();
+        dc.pipeline = pip;
+        dc.render_pass = self.state.render_pass;
+        dc.capture = self.state.capture;
+        dc.static_mesh = None;
+        dc.indices_start = self.batch_index_buffer.len();
+        dc.vertices_start = self.batch_vertex_buffer.len();
+
+        self.draw_calls_count += 1;
+        self.state.break_batching = false;
     }
 
     pub(crate) fn capture(&mut self, capture: bool) {
@@ -881,6 +983,27 @@ impl QuadGl {
     }
 
     pub fn geometry(&mut self, vertices: &[Vertex], indices: &[u16]) {
+        if let Some(recording) = &mut self.recording {
+            let texture = self.state.texture;
+            let same = recording.last().is_some_and(|last| last.texture == texture);
+            if !same {
+                recording.push(crate::models::RecordedGeometry {
+                    texture,
+                    vertices: Vec::new(),
+                    indices: Vec::new(),
+                });
+            }
+            let model = self.state.model();
+            let into = recording.last_mut().unwrap();
+            let base = into.vertices.len() as u32;
+            into.vertices.extend(vertices.iter().map(|vertex| Vertex {
+                position: model.transform_point3(vertex.position),
+                ..*vertex
+            }));
+            into.indices
+                .extend(indices.iter().map(|&index| base + u32::from(index)));
+            return;
+        }
         if vertices.len() >= self.max_vertices || indices.len() >= self.max_indices {
             warn!("geometry() exceeded max drawcall size, clamping");
         }
@@ -911,42 +1034,10 @@ impl QuadGl {
                 || draw_call.vertices_count >= self.max_vertices - vertices.len()
                 || draw_call.indices_count >= self.max_indices - indices.len()
                 || draw_call.capture != self.state.capture
+                || draw_call.static_mesh.is_some()
                 || self.state.break_batching
         }) {
-            let uniforms = self.state.pipeline.map_or(None, |pipeline| {
-                Some(
-                    self.pipelines
-                        .get_quad_pipeline_mut(pipeline)
-                        .uniforms_data
-                        .clone(),
-                )
-            });
-
-            if self.draw_calls_count >= self.draw_calls.len() {
-                self.draw_calls.push(DrawCall::new(
-                    self.state.texture,
-                    self.state.model(),
-                    self.state.draw_mode,
-                    pip,
-                    uniforms.clone(),
-                    self.state.render_pass,
-                ));
-            }
-            self.draw_calls[self.draw_calls_count].texture = self.state.texture;
-            self.draw_calls[self.draw_calls_count].uniforms = uniforms;
-            self.draw_calls[self.draw_calls_count].vertices_count = 0;
-            self.draw_calls[self.draw_calls_count].indices_count = 0;
-            self.draw_calls[self.draw_calls_count].clip = self.state.clip;
-            self.draw_calls[self.draw_calls_count].viewport = self.state.viewport;
-            self.draw_calls[self.draw_calls_count].model = self.state.model();
-            self.draw_calls[self.draw_calls_count].pipeline = pip;
-            self.draw_calls[self.draw_calls_count].render_pass = self.state.render_pass;
-            self.draw_calls[self.draw_calls_count].capture = self.state.capture;
-            self.draw_calls[self.draw_calls_count].indices_start = self.batch_index_buffer.len();
-            self.draw_calls[self.draw_calls_count].vertices_start = self.batch_vertex_buffer.len();
-
-            self.draw_calls_count += 1;
-            self.state.break_batching = false;
+            self.begin_draw_call(pip);
         };
         let dc = &mut self.draw_calls[self.draw_calls_count - 1];
 

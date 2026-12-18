@@ -500,6 +500,13 @@ fn get_context() -> &'static mut Context {
     unsafe { CONTEXT.as_mut().unwrap_or_else(|| panic!()) }
 }
 
+/// The context if it still exists, for cleanup that may run after it is gone.
+fn try_get_context() -> Option<&'static mut Context> {
+    thread_assert::same_thread();
+
+    unsafe { CONTEXT.as_mut() }
+}
+
 fn get_quad_context() -> &'static mut dyn miniquad::RenderingBackend {
     thread_assert::same_thread();
 
@@ -738,7 +745,9 @@ impl EventHandler for Stage {
         // Unless called every frame, cursor will not remain grabbed
         miniquad::window::set_cursor_grab(get_context().cursor_grabbed);
 
-        #[cfg(not(target_arch = "wasm32"))]
+        // Apple platforms wait for the display before every frame, so the
+        // yield only stalls the main thread, at times for milliseconds.
+        #[cfg(not(any(target_arch = "wasm32", target_vendor = "apple")))]
         {
             // TODO: consider making it a part of miniquad?
             std::thread::yield_now();

@@ -768,6 +768,35 @@ impl Texture2D {
         texture
     }
 
+    /// Creates a texture that samples smoothly with mipmaps, for art drawn at
+    /// any scale: linear within and between levels, clamped at its edges.
+    pub fn from_rgba8_mipmapped(width: u16, height: u16, bytes: &[u8]) -> Texture2D {
+        let quad = get_quad_context();
+        let texture = quad.new_texture(
+            miniquad::TextureAccess::Static,
+            miniquad::TextureSource::Bytes(bytes),
+            miniquad::TextureParams {
+                kind: miniquad::TextureKind::Texture2D,
+                format: miniquad::TextureFormat::RGBA8,
+                wrap: miniquad::TextureWrap::Clamp,
+                min_filter: miniquad::FilterMode::Linear,
+                mag_filter: miniquad::FilterMode::Linear,
+                mipmap_filter: miniquad::MipmapFilterMode::Linear,
+                width: u32::from(width),
+                height: u32::from(height),
+                allocate_mipmaps: true,
+                sample_count: 1,
+            },
+        );
+        quad.texture_generate_mipmaps(texture);
+        let ctx = get_context();
+        let texture = Texture2D {
+            texture: ctx.textures.store_texture(texture),
+        };
+        ctx.texture_batcher.add_unbatched(&texture);
+        texture
+    }
+
     /// Uploads [Image] data to this texture.
     pub fn update(&self, image: &Image) {
         let ctx = get_quad_context();
